@@ -26,6 +26,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,7 +56,6 @@ class MainActivity : ComponentActivity() {
     var dndSettingsPromptShown = false
     var exactAlarmSettingsPromptShown = false
     var nfcSettingsPromptShown = false
-    var isNfcEnabled by mutableStateOf(true)
 
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
@@ -86,13 +87,27 @@ class MainActivity : ComponentActivity() {
             onPhoneLiftedFromDesk = { _ ->
                 nfcManager.clearActiveSession()
                 viewModel.onPhoneLifted()
-            },
-            onSessionStarted = null
+            }
         )
 
         setContent {
             FocusDeskTheme {
                 val state by viewModel.uiState.collectAsState()
+                DisposableEffect(state.status) {
+                    if (state.status == FocusStatus.FOCUS_ACTIVE) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+                    onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+                }
+
+                LaunchedEffect(state.status) {
+                    if (state.status != FocusStatus.FOCUS_ACTIVE) {
+                        nfcManager.clearActiveSession()
+                    }
+                }
+
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = if (state.status == FocusStatus.FOCUS_ACTIVE) Color.Black else MaterialTheme.colorScheme.background
@@ -104,11 +119,11 @@ class MainActivity : ComponentActivity() {
                     ) {
                         Text("FocusDesk")
                         if (state.status == FocusStatus.IDLE) {
-                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
                             Text("Status: Połóż telefon na tagu NFC")
                         }
                         if (state.status == FocusStatus.FOCUS_ACTIVE) {
-                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
                             BackHandler(enabled = true) { }
                             val minutes = state.remainingTimeSeconds / 60
                             val seconds = state.remainingTimeSeconds % 60
@@ -135,15 +150,15 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         if (state.status == FocusStatus.BREAK_ACTIVE) {
-                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
                             val minutes = state.remainingTimeSeconds / 60
                             val seconds = state.remainingTimeSeconds % 60
                             Text("Czas na przerwę! Odpocznij.")
-                            Text("💧 Wypij szklankę wody i rozprostuj plecy!", color = Color.Blue)
+                            Text("💧 Wypij szklankę wody i rozprostuj plecy!", color = Color(0xFF64B5F6))
                             if (state.remainingTimeSeconds >= 10) {
                                 Text(
                                     "Czas na relaks: ${"%02d:%02d".format(minutes, seconds)}",
-                                    color = Color.LightGray, style = MaterialTheme.typography.displayLarge
+                                    color = Color(0xFF4CAF50), style = MaterialTheme.typography.displayLarge
                                 )
                             } else {
                                 Text(
@@ -153,13 +168,23 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         if (state.status == FocusStatus.ABORTED) {
-                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                             Text("SESJA PRZERWANA - Telefon został podniesiony.",
                                 color = Color.Red
                             )
+                            Button(
+                                onClick = {
+                                    viewModel.resetToIdle()
+                                }
+                            ) {
+                                Text(
+                                    "Wróć do startu",
+                                    color = Color.Black,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
                         }
                         if (state.status == FocusStatus.WAITING_TO_RESUME) {
-                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
                             Text("Przerwa minęła! Odłóż telefon na biurko, aby zacząć kolejny blok.")
                             if (state.overtimeSeconds > 0) {
                                 val minutes = state.overtimeSeconds / 60
@@ -168,7 +193,7 @@ class MainActivity : ComponentActivity() {
                                     color = Color.Red) }
                                 else { Text("Spóźniasz się o: ${"%02d".format(seconds)} sekund",
                                     color = Color.Red)}
-                                Text("Kara zostanie dopisana do następnego bloku!", color = Color.Yellow)
+                                Text("Kara zostanie dopisana do następnego bloku!", color = Color(0xFFFFB300))
                             }
                         }
                     }

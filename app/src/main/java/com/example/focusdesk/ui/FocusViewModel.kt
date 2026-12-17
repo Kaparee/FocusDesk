@@ -45,8 +45,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
             if (currentCycle >= (activeProfile?.totalCycles ?: 4)) {
-                currentCycle = 1
-                _uiState.value = _uiState.value.copy(status = FocusStatus.IDLE)
+                resetToIdle()
                 return
             }
         }
@@ -106,7 +105,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun startTimer() {
-        if (timerJob != null) timerJob?.cancel()
+        timerJob?.cancel()
 
         timerJob = viewModelScope.launch {
             while(true){
@@ -122,6 +121,10 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onPhoneLifted() {
+        abortActiveSession(SessionStatus.ABORTED_PHONE_LIFTED)
+    }
+
+    private fun abortActiveSession(status: SessionStatus) {
         if (_uiState.value.status != FocusStatus.FOCUS_ACTIVE) return
         timerJob?.cancel()
         alarmScheduler.cancelSessionAlarm(activeSessionId)
@@ -130,7 +133,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         val fallbackSessionId = activeSessionId
         viewModelScope.launch {
             if (fallbackSessionId > 0) {
-                repository.finishSession(fallbackSessionId, SessionStatus.ABORTED_PHONE_LIFTED)
+                repository.finishSession(fallbackSessionId, status)
             }
         }
 
@@ -139,8 +142,16 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onSessionCompleted() {
+        if (_uiState.value.status != FocusStatus.FOCUS_ACTIVE) return
+        timerJob?.cancel()
         val breakSeconds = (activeProfile?.breakDurationMinutes ?: 5) * 60L
+        val completedSessionID = activeSessionId
         activeSessionId = -1L
+        viewModelScope.launch {
+            if (completedSessionID > 0 ) {
+                repository.finishSession(completedSessionID, SessionStatus.COMPLETED)
+            }
+        }
         dndManager.disableDnd()
         endTimeMillis = System.currentTimeMillis() + (breakSeconds * 1000L)
         _uiState.value = _uiState.value.copy(status = FocusStatus.BREAK_ACTIVE, remainingTimeSeconds = breakSeconds, totalDurationSeconds = breakSeconds)
@@ -148,10 +159,10 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun startBreakTimer() {
-        if (timerJob != null) timerJob?.cancel()
+        timerJob?.cancel()
 
         timerJob = viewModelScope.launch {
-            while(true){
+            while(_uiState.value.status == FocusStatus.BREAK_ACTIVE){
                 val remainingTime = maxOf(0L, (endTimeMillis - System.currentTimeMillis())/ 1000L)
                 _uiState.value = _uiState.value.copy(remainingTimeSeconds = remainingTime)
                 if (remainingTime <= 0L) {
@@ -162,6 +173,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                         _uiState.value = _uiState.value.copy(overtimeSeconds = overtime)
                         delay(500)
                     }
+                    break
                 }
                 delay(500)
             }
@@ -169,19 +181,15 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onManualAbort() {
-        if (_uiState.value.status != FocusStatus.FOCUS_ACTIVE) return
+        abortActiveSession(SessionStatus.ABORTED_MANUAL)
+    }
+
+    public fun resetToIdle() {
         timerJob?.cancel()
-        alarmScheduler.cancelSessionAlarm(activeSessionId)
-        dndManager.disableDnd()
-
-        val fallbackSessionId = activeSessionId
-        viewModelScope.launch {
-            if (fallbackSessionId > 0) {
-                repository.finishSession(fallbackSessionId, SessionStatus.ABORTED_MANUAL)
-            }
-        }
-
-        _uiState.value = _uiState.value.copy(status = FocusStatus.ABORTED, remainingTimeSeconds = 0L)
+        activeProfile = null
         activeSessionId = -1L
+        endTimeMillis = -1L
+        currentCycle = 1
+        _uiState.value = FocusUiState()
     }
 }

@@ -15,8 +15,7 @@ import kotlin.math.max
 class NfcDeskPresenceManager(
     private val activity: Activity,
     var onTagScanned: ((tagUid: String) -> Unit)? = null,
-    var onPhoneLiftedFromDesk: ((sessionId: Long) -> Unit)?,
-    var onSessionStarted: ((sessionId: Long) -> Unit)?) {
+    var onPhoneLiftedFromDesk: ((sessionId: Long) -> Unit)?) {
 
     val nfcAdapter: NfcAdapter? = NfcAdapter.getDefaultAdapter(activity)
 
@@ -25,7 +24,6 @@ class NfcDeskPresenceManager(
     @Volatile private var lastSeenMillis: Long = 0L
     private var isMonitoringActive = false
     private var activeSessionId: Long = -1L
-
     private var currentTag: Tag? = null
 
     fun setActiveSessionId(sessionId: Long) {
@@ -49,9 +47,17 @@ class NfcDeskPresenceManager(
         isMonitoringActive = false
         presenceJob?.cancel()
         presenceJob = null
-        activeNfcA?.close()
+        try {
+            activeNfcA?.close()
+        } catch (_: Exception) {
+
+        }
         activeNfcA = null
-        nfcAdapter?.disableReaderMode(activity)
+        try {
+            nfcAdapter?.disableReaderMode(activity)
+        } catch (_: Exception) {
+
+        }
     }
 
     private fun handleTagDiscovered(tag: Tag) {
@@ -110,10 +116,10 @@ class NfcDeskPresenceManager(
             } finally {
                 try {
                     activeNfcA?.close()
-                    activeNfcA = null
                     presenceJob = null
                     isMonitoringActive = false
                 } catch (_: Exception) {}
+                activeNfcA = null
             }
         }
     }
@@ -124,8 +130,8 @@ class NfcDeskPresenceManager(
         presenceJob = null
         try {
             activeNfcA?.close()
-            activeNfcA = null
         } catch (e: Exception){}
+        activeNfcA = null
         activeSessionId = -1L
     }
 }

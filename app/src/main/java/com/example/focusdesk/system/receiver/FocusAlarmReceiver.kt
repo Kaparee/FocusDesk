@@ -100,7 +100,7 @@ class FocusAlarmReceiver : BroadcastReceiver() {
         try {
             val notificationManager =
                 context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val channelId = "focusdesk_break_v2"
+            val channelId = "focusdesk_break_v3"
 
             val channel = NotificationChannel(
                 channelId,
@@ -115,8 +115,9 @@ class FocusAlarmReceiver : BroadcastReceiver() {
                 .setContentTitle("Czas na przerwę")
                 .setContentText("FocusDesk kończy blok pracy")
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setAutoCancel(true)
+                .setOngoing(false)
                 .build()
 
             NotificationManagerCompat.from(context)
