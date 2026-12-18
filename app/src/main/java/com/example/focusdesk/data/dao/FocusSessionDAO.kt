@@ -29,4 +29,7 @@ interface FocusSessionDAO {
         actualDurationSeconds: Int,
         status: SessionStatus
     )
+
+    @Query("SELECT * FROM focus_sessions WHERE status = :status ORDER BY startTimeMillis DESC")
+    suspend fun getSessionsByStatus(status: SessionStatus): List<FocusSession>
 }

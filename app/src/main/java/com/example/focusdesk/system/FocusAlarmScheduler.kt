@@ -47,4 +47,27 @@ class FocusAlarmScheduler(private val context: Context) {
             sessionId.toInt(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         alarmManager.cancel(pendingIntent)
     }
+
+    fun scheduleBreakEnd(breakEndTimeMillis: Long): Boolean {
+        if (!canScheduleExactAlarms()) return false
+
+        val intent = Intent(context, FocusAlarmReceiver::class.java)
+        intent.action = "ACTION_BREAK_FINISHED"
+        val pendingIntent = PendingIntent.getBroadcast(context,
+            -999, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        try {
+            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, breakEndTimeMillis, pendingIntent)
+            return true
+        } catch (e: SecurityException) {
+            return false
+        }
+    }
+
+    fun cancelBreakAlarm() {
+        val intent = Intent(context, FocusAlarmReceiver::class.java)
+        intent.action = "ACTION_BREAK_FINISHED"
+        val pendingIntent = PendingIntent.getBroadcast(context,
+            -999, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        alarmManager.cancel(pendingIntent)
+    }
 }

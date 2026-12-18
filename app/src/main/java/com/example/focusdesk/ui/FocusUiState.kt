@@ -16,6 +16,10 @@ data class FocusUiState(
     val currentCycle: Int = 1,
     val maxCycles: Int = 1,
     val isEmergencyBreak: Boolean = false,
-    val overtimeSeconds: Long = 0L) {
-
+    val overtimeSeconds: Long = 0L,
+    val pendingNewTagUid: String? = null,
+    val isPairingMode: Boolean = false,
+    val provisioningMessage: String? = null,
+    val provisioningWarning: Boolean = false)
+    {
 }

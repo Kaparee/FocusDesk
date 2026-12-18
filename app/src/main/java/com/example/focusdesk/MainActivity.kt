@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.nfc.Tag
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -20,7 +21,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +48,12 @@ import com.example.focusdesk.system.FocusAlarmScheduler
 import com.example.focusdesk.ui.FocusStatus
 import com.example.focusdesk.ui.FocusViewModel
 import com.example.focusdesk.ui.theme.FocusDeskTheme
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.TextButton
+import com.example.focusdesk.data.model.TagProfile
+import com.example.focusdesk.ui.components.ProfileEditorBottomSheet
 
 class MainActivity : ComponentActivity() {
     private val viewModel: FocusViewModel by viewModels()
@@ -87,12 +97,18 @@ class MainActivity : ComponentActivity() {
             onPhoneLiftedFromDesk = { _ ->
                 nfcManager.clearActiveSession()
                 viewModel.onPhoneLifted()
+            },
+            onTagProvisioned = {
+                result -> viewModel.onTagProvisioned(result)
             }
         )
 
         setContent {
             FocusDeskTheme {
                 val state by viewModel.uiState.collectAsState()
+                val profiles by viewModel.profiles.collectAsState()
+                var editingProfile by remember { mutableStateOf<TagProfile?>(null)}
+                var deletingProfile by remember { mutableStateOf<TagProfile?>(null)}
                 DisposableEffect(state.status) {
                     if (state.status == FocusStatus.FOCUS_ACTIVE) {
                         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -108,6 +124,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                LaunchedEffect(state.isPairingMode) {
+                    nfcManager.setPairingMode(state.isPairingMode)
+                }
+
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = if (state.status == FocusStatus.FOCUS_ACTIVE) Color.Black else MaterialTheme.colorScheme.background
@@ -121,6 +141,63 @@ class MainActivity : ComponentActivity() {
                         if (state.status == FocusStatus.IDLE) {
 
                             Text("Status: Połóż telefon na tagu NFC")
+                            if (state.isPairingMode) {
+                                Text("Przyłóż NOWĄ naklejkę NFC do plecków telefonu")
+                                TextButton(
+                                    onClick = {
+                                        viewModel.cancelPairingMode()
+                                    }
+                                ) {
+                                    Text("Anuluj parowanie")
+                                }
+                            } else {
+                                TextButton(
+                                    onClick = {
+                                        viewModel.startPairingMode()
+                                    }
+                                ) {
+                                    Text("+ Dodaj nową naklejkę")
+                                }
+                            }
+                            if (profiles.isEmpty()) Text("Brak zapisanych profili - przyłóż nowy tag NFC")
+                            else {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxWidth().weight(1f, fill=false),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    items(profiles, key = { it.tagUid}) {
+                                        profile ->
+                                        Card(
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(16.dp)
+                                            ) {
+                                                Text(profile.name, style = MaterialTheme.typography.titleMedium)
+                                                Text("${profile.workDurationMinutes} min / ${profile.breakDurationMinutes} min - ${profile.totalCycles} bloki")
+                                                Row(
+
+                                                ) {
+                                                    TextButton(
+                                                        onClick = {
+                                                            editingProfile = profile
+                                                        }
+                                                    ) {
+                                                        Text("Edytuj")
+                                                    }
+                                                    TextButton(
+                                                        onClick = {
+                                                            deletingProfile = profile
+                                                        }
+                                                    ) {
+                                                        Text("Usuń")
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                         if (state.status == FocusStatus.FOCUS_ACTIVE) {
 
@@ -197,6 +274,48 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+                    val sheetTagUid = state.pendingNewTagUid ?: editingProfile?.tagUid
+                    val toDelete = deletingProfile
+                    if (toDelete != null) {
+                        AlertDialog(
+                            onDismissRequest = {deletingProfile = null},
+                            title = {Text("Usunąć profil?")},
+                            text = {Text("Czy na pewno usunąć profil \"${toDelete.name}\"?") },
+                            confirmButton = {
+                                TextButton(
+                                    onClick = {
+                                        viewModel.deleteProfile(toDelete)
+                                        deletingProfile = null
+                                    }
+                                ) {
+                                    Text("Usuń")
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    onClick = {
+                                        deletingProfile = null
+                                    }
+                                ) {
+                                    Text("Anuluj")
+                                }
+                            }
+                        )
+                    }
+                    if (sheetTagUid != null) ProfileEditorBottomSheet(
+                        tagUid = sheetTagUid,
+                        existingProfile = editingProfile ?: profiles.find { it.tagUid == sheetTagUid },
+                        onDismiss = {
+                            viewModel.dismissNewTagPrompt()
+                            editingProfile = null
+                        },
+                        onSave = { savedProfile ->
+                            viewModel.saveProfile(savedProfile)
+                            editingProfile = null
+                        },
+                        statusMessage = state.provisioningMessage,
+                        isWarning = state.provisioningWarning,
+                        )
                 }
             }
         }

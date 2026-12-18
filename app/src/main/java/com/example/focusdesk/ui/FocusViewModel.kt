@@ -1,6 +1,5 @@
 package com.example.focusdesk.ui
 
-import android.app.AlarmManager
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -10,14 +9,17 @@ import com.example.focusdesk.data.model.DndRuleMode
 import com.example.focusdesk.data.model.FocusSession
 import com.example.focusdesk.data.model.SessionStatus
 import com.example.focusdesk.data.model.TagProfile
+import com.example.focusdesk.nfc.TagProvisionResult
 import com.example.focusdesk.system.DndManager
 import com.example.focusdesk.system.FocusAlarmScheduler
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlin.concurrent.timer
 
 class FocusViewModel(application: Application) : AndroidViewModel(application) {
     private val context = getApplication<Application>().applicationContext
@@ -33,10 +35,20 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(FocusUiState())
     val uiState = _uiState.asStateFlow()
 
+    val profiles: StateFlow<List<TagProfile>> = repository.allProfiles.stateIn(viewModelScope,
+        SharingStarted.WhileSubscribed(5000), emptyList())
+
     private var timerJob: Job? = null
 
+    init { restoreActiveSessionIfNeeded() }
+
     fun onTagScanned(uid: String, onSessionCreated: (Long) -> Unit) {
-        if (activeSessionId >0 || _uiState.value.status == FocusStatus.FOCUS_ACTIVE) return
+        if (activeSessionId >0 || _uiState.value.status == FocusStatus.FOCUS_ACTIVE) {
+            if (activeSessionId > 0 && _uiState.value.status == FocusStatus.FOCUS_ACTIVE && activeProfile?.tagUid == uid) {
+                onSessionCreated(activeSessionId)
+            }
+            return
+        }
         if (_uiState.value.status == FocusStatus.WAITING_TO_RESUME) {
             if (currentCycle < (activeProfile?.totalCycles ?: 4)) {
                 val profile = activeProfile ?: return
@@ -53,17 +65,19 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             currentCycle = 1
             val existingProfile = repository.getProfile(uid)
             val profile = if (existingProfile == null) {
-                val newProfile = TagProfile(
-                    tagUid = uid,
-                    name = "Biurko",
-                    workDurationMinutes = 1,
-                    breakDurationMinutes = 1,
-                    dndMode = DndRuleMode.PRIORITY_ONLY,
-                    muteMedia = true,
-                    totalCycles = 2,
-                )
-                repository.saveProfile(newProfile)
-                newProfile
+//                val newProfile = TagProfile(
+//                    tagUid = uid,
+//                    name = "Biurko",
+//                    workDurationMinutes = 1,
+//                    breakDurationMinutes = 1,
+//                    dndMode = DndRuleMode.PRIORITY_ONLY,
+//                    muteMedia = true,
+//                    totalCycles = 2,
+//                )
+//                repository.saveProfile(newProfile)
+//                newProfile
+                _uiState.value = _uiState.value.copy(pendingNewTagUid = uid)
+                return@launch
             } else {
                 existingProfile
             }
@@ -74,6 +88,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun startWorkBlock(profile: TagProfile, onSessionCreated: (Long) -> Unit) {
+        alarmScheduler.cancelBreakAlarm()
         val now = System.currentTimeMillis()
         val penalty = _uiState.value.overtimeSeconds
         val durationSeconds = (profile.workDurationMinutes * 60L) + penalty
@@ -86,7 +101,8 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             endTimeMillis = endTimeMillis,
             plannedDurationSeconds = profile.workDurationMinutes * 60,
             actualDurationSeconds = 0,
-            status = SessionStatus.ACTIVE
+            status = SessionStatus.ACTIVE,
+            cycleNumber = currentCycle
         )
 
         val sessionId = repository.recordSession(session)
@@ -154,6 +170,8 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
         dndManager.disableDnd()
         endTimeMillis = System.currentTimeMillis() + (breakSeconds * 1000L)
+        val breakWarningMillis = if (breakSeconds > 10L) endTimeMillis - 10_000L else endTimeMillis
+        alarmScheduler.scheduleBreakEnd(breakWarningMillis)
         _uiState.value = _uiState.value.copy(status = FocusStatus.BREAK_ACTIVE, remainingTimeSeconds = breakSeconds, totalDurationSeconds = breakSeconds)
         startBreakTimer()
     }
@@ -185,11 +203,78 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     public fun resetToIdle() {
+        alarmScheduler.cancelBreakAlarm()
         timerJob?.cancel()
         activeProfile = null
         activeSessionId = -1L
         endTimeMillis = -1L
         currentCycle = 1
         _uiState.value = FocusUiState()
+    }
+
+    private fun restoreActiveSessionIfNeeded() {
+        viewModelScope.launch{
+            val sessions = repository.getActiveSessions()
+            if (sessions.isEmpty()) return@launch
+            val latest = sessions.first()
+            val now = System.currentTimeMillis()
+            for (old in sessions.drop(1)) {
+                val status = if(old.endTimeMillis <= now) { SessionStatus.COMPLETED}
+                else SessionStatus.ABORTED_MANUAL
+                repository.finishSession(old.id, status)
+            }
+            if (latest.endTimeMillis <= now) {
+                repository.finishSession(latest.id, SessionStatus.COMPLETED)
+                dndManager.disableDnd()
+                return@launch
+            }
+            val profile = repository.getProfile(latest.tagUid)
+            if (profile == null) {
+                repository.finishSession(latest.id, SessionStatus.ABORTED_MANUAL)
+                dndManager.disableDnd()
+                return@launch
+            }
+            activeSessionId = latest.id
+            endTimeMillis = latest.endTimeMillis
+            currentCycle = latest.cycleNumber
+            activeProfile = profile
+
+            val remaining = maxOf(1L, (latest.endTimeMillis - now)/1000L)
+            val total = maxOf(remaining, (latest.endTimeMillis - latest.startTimeMillis)/1000L)
+            alarmScheduler.scheduleSessionEnd(latest.endTimeMillis, latest.id)
+            _uiState.value = _uiState.value.copy(status = FocusStatus.FOCUS_ACTIVE, remainingTimeSeconds = remaining, totalDurationSeconds = total, profileName = latest.profileName, currentCycle = latest.cycleNumber, maxCycles = profile.totalCycles, overtimeSeconds = 0L)
+            startTimer()
+        }
+    }
+
+    fun saveProfile(profile: TagProfile) {
+        viewModelScope.launch {
+            repository.saveProfile(profile.copy(updatedAt = System.currentTimeMillis()))
+            dismissNewTagPrompt()
+        }
+    }
+
+    fun deleteProfile(profile: TagProfile) {
+        viewModelScope.launch {
+            repository.deleteProfile(profile)
+            if (activeProfile?.tagUid == profile.tagUid) activeProfile = null
+        }
+    }
+
+    fun dismissNewTagPrompt() {
+        _uiState.value = _uiState.value.copy(pendingNewTagUid = null, provisioningWarning = false, provisioningMessage = null)
+    }
+
+    fun startPairingMode(){
+        if(_uiState.value.status == FocusStatus.FOCUS_ACTIVE) return
+        _uiState.value = _uiState.value.copy(isPairingMode = true, provisioningMessage = null, provisioningWarning = false)
+    }
+
+    fun cancelPairingMode() {
+        _uiState.value = _uiState.value.copy(isPairingMode = false)
+    }
+
+    fun onTagProvisioned(result: TagProvisionResult) {
+        _uiState.value = _uiState.value.copy(isPairingMode = false, pendingNewTagUid = result.tagUid, provisioningMessage = result.message, provisioningWarning = !result.autoLaunchEnabled)
     }
 }
