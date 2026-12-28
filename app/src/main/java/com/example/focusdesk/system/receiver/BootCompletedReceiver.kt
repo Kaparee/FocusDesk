@@ -47,10 +47,18 @@ class BootCompletedReceiver: BroadcastReceiver() {
 
                     if (latest.endTimeMillis > now) {
                         if (alarmScheduler.canScheduleExactAlarms()) {
-                            alarmScheduler.scheduleSessionEnd(latest.endTimeMillis, latest.id)
                             val profile = repository.getProfile(latest.tagUid)
                             if (profile != null) {
+                                alarmScheduler.scheduleSessionEnd(
+                                    endTimeMillis = latest.endTimeMillis,
+                                    sessionId = latest.id,
+                                    vibrationMode = profile.vibrationMode,
+                                    vibrationPattern = profile.vibrationPattern,
+                                    enableNotifications = profile.enableNotifications
+                                )
                                 dndManager.enableDnd(profile.dndMode, profile.muteMedia)
+                            } else {
+                                alarmScheduler.scheduleSessionEnd(latest.endTimeMillis, latest.id)
                             }
                         }
                     }

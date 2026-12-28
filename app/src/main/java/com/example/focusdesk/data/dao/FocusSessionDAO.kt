@@ -32,4 +32,7 @@ interface FocusSessionDAO {
 
     @Query("SELECT * FROM focus_sessions WHERE status = :status ORDER BY startTimeMillis DESC")
     suspend fun getSessionsByStatus(status: SessionStatus): List<FocusSession>
+
+    @Query("DELETE FROM focus_sessions")
+    suspend fun clearAllSessions()
 }

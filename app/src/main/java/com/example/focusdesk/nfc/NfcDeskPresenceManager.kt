@@ -29,6 +29,7 @@ class NfcDeskPresenceManager(
     private var presenceJob: Job? = null
     private var activeNfcA: NfcA? = null
     @Volatile private var lastSeenMillis: Long = 0L
+    @Volatile private var lastScanDispatchMillis: Long = 0L
     private var isMonitoringActive = false
     @Volatile private var isPairingMode = false
     private var activeSessionId: Long = -1L
@@ -99,7 +100,12 @@ class NfcDeskPresenceManager(
                 lastSeenMillis = System.currentTimeMillis()
             } catch (_: Exception) {}
         } else {
-            onTagScanned?.invoke(uidHex)
+            val now = System.currentTimeMillis()
+            if (now - lastScanDispatchMillis < 1000L) return
+            lastScanDispatchMillis = now
+            activity.runOnUiThread {
+                onTagScanned?.invoke(uidHex)
+            }
         }
     }
 
@@ -214,5 +220,6 @@ class NfcDeskPresenceManager(
         } catch (e: Exception){}
         activeNfcA = null
         activeSessionId = -1L
+        lastScanDispatchMillis = 0L
     }
 }

@@ -34,4 +34,8 @@ class FocusRepository(private val tagProfileDAO: TagProfileDAO, private val focu
     suspend fun getActiveSessions(): List<FocusSession> {
         return focusSessionDAO.getSessionsByStatus(SessionStatus.ACTIVE)
     }
+
+    suspend fun clearAllSessions() {
+        focusSessionDAO.clearAllSessions()
+    }
 }

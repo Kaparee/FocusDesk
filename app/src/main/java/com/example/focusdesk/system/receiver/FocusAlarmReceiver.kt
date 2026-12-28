@@ -9,10 +9,12 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.os.Build
+import android.os.PowerManager
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.util.Log
 import androidx.annotation.RequiresPermission
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -20,14 +22,25 @@ import com.example.focusdesk.MainActivity
 import com.example.focusdesk.data.FocusDeskDatabase
 import com.example.focusdesk.data.FocusRepository
 import com.example.focusdesk.data.model.SessionStatus
+import com.example.focusdesk.data.model.VibrationMode
+import com.example.focusdesk.data.model.VibrationPattern
 import com.example.focusdesk.system.DndManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 
 class FocusAlarmReceiver : BroadcastReceiver() {
     @RequiresPermission(Manifest.permission.POST_NOTIFICATIONS)
     override fun onReceive(context: Context, intent: Intent) {
+        val vibrationMode = intent.getStringExtra("EXTRA_VIBRATION_MODE")
+            ?.let { runCatching { VibrationMode.valueOf(it) }.getOrNull() }
+            ?: VibrationMode.ALWAYS
+        val vibrationPattern = intent.getStringExtra("EXTRA_VIBRATION_PATTERN")
+            ?.let { runCatching { VibrationPattern.valueOf(it) }.getOrNull() }
+            ?: VibrationPattern.STANDARD
+        val enableNotifications = intent.getBooleanExtra("EXTRA_ENABLE_NOTIFICATIONS", true)
+
         when (intent.action) {
             "ACTION_SESSION_FINISHED" -> {
                 val pendingResult = goAsync()
@@ -36,11 +49,25 @@ class FocusAlarmReceiver : BroadcastReceiver() {
                 success.`package` = context.packageName
                 context.sendBroadcast(success)
 
-                triggerVibration(context)
-                showBreakNotification(context)
+                val willVibrate = shouldVibrate(context, vibrationMode)
+                val holdMillis = vibrationHoldMillis(vibrationPattern)
+                val wakeLock = if (willVibrate) {
+                    val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+                    pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FocusDesk:SessionEnd").apply {
+                        acquire(holdMillis + 1500L)
+                    }
+                } else null
+
+                if (willVibrate) {
+                    triggerVibration(context, vibrationPattern)
+                }
+                if (enableNotifications) {
+                    showBreakNotification(context)
+                }
 
                 val sessionId = intent.getLongExtra("EXTRA_SESSION_ID", -1L)
                 if (sessionId < 1) {
+                    if (wakeLock?.isHeld == true) wakeLock.release()
                     pendingResult.finish()
                     return
                 }
@@ -53,18 +80,65 @@ class FocusAlarmReceiver : BroadcastReceiver() {
                             focusSessionDAO = db.focusSessionDao()
                         )
                         repository.finishSession(sessionId, SessionStatus.COMPLETED)
+                        if (willVibrate) delay(holdMillis)
                     } finally {
+                        if (wakeLock?.isHeld == true) {
+                            wakeLock.release()
+                        }
                         pendingResult.finish()
                     }
                 }
             }
             "ACTION_BREAK_FINISHED" -> {
-                showWorkNotification(context)
+                val pendingResult = goAsync()
+                val willVibrate = shouldVibrate(context, vibrationMode)
+                val holdMillis = vibrationHoldMillis(vibrationPattern)
+                val wakeLock = if (willVibrate) {
+                    val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+                    powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FocusDesk:BreakEnd").apply {
+                        acquire(holdMillis + 1500L)
+                    }
+                } else null
+
+                if (willVibrate) {
+                    triggerVibration(context, vibrationPattern)
+                }
+                if (enableNotifications) {
+                    showWorkNotification(context)
+                }
+
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        if (willVibrate) delay(holdMillis)
+                    } finally {
+                        if (wakeLock?.isHeld == true) {
+                            wakeLock.release()
+                        }
+                        pendingResult.finish()
+                    }
+                }
             }
         }
     }
 
-    private fun triggerVibration(context: Context) {
+    private fun vibrationHoldMillis(pattern: VibrationPattern): Long = when (pattern) {
+        VibrationPattern.SHORT -> 1000L
+        VibrationPattern.STANDARD -> 4500L
+        VibrationPattern.STRONG -> 5800L
+    }
+
+    private fun shouldVibrate(context: Context, mode: VibrationMode): Boolean {
+        return when (mode) {
+            VibrationMode.OFF -> false
+            VibrationMode.ALWAYS -> true
+            VibrationMode.SCREEN_ON_ONLY -> {
+                val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+                powerManager.isInteractive
+            }
+        }
+    }
+
+    private fun triggerVibration(context: Context, pattern: VibrationPattern = VibrationPattern.STANDARD) {
         try {
             val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val manager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
@@ -83,9 +157,14 @@ class FocusAlarmReceiver : BroadcastReceiver() {
 //                delay(400)
 //            }
 //        }
-            val timings = longArrayOf(800, 300, 240, 200, 240, 300, 2000)
-
-            val amplitudes = intArrayOf(255, 0, 200, 0, 200, 0, 255)
+            val (timings, amplitudes) = when (pattern) {
+                VibrationPattern.SHORT ->
+                    longArrayOf(220, 150, 220) to intArrayOf(220, 0, 220)
+                VibrationPattern.STANDARD ->
+                    longArrayOf(800, 300, 240, 200, 240, 300, 2000) to intArrayOf(255, 0, 200, 0, 200, 0, 255)
+                VibrationPattern.STRONG ->
+                    longArrayOf(1200, 250, 600, 250, 600, 250, 2200) to intArrayOf(255, 0, 255, 0, 255, 0, 255)
+            }
 
             val effect =
                 if (vibrator.hasAmplitudeControl()) {
@@ -113,12 +192,16 @@ class FocusAlarmReceiver : BroadcastReceiver() {
                 @Suppress("DEPRECATION")
                 vibrator.vibrate(timings, -1)
             }
-        }catch (e: Exception) {}
+        } catch (e: Exception) {
+            Log.e("FocusDesk", "Błąd wibracji", e)
+        }
 
     }
 
     private fun createOpenAppPendingIntent(context: Context): PendingIntent {
-        val openAppIntent = Intent(context, MainActivity::class.java)
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
         return PendingIntent.getActivity(
             context,
             0,
@@ -134,8 +217,7 @@ class FocusAlarmReceiver : BroadcastReceiver() {
         channelName: String,
         title: String,
         text: String,
-        notificationKey: String,
-        vibrationPattern: LongArray? = null
+        notificationKey: String
     ) {
         try {
             val notificationManager =
@@ -146,12 +228,7 @@ class FocusAlarmReceiver : BroadcastReceiver() {
                 channelName,
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                if (vibrationPattern != null) {
-                    enableVibration(true)
-                    this.vibrationPattern = vibrationPattern
-                } else {
-                    enableVibration(false)
-                }
+                enableVibration(false)
             }
             notificationManager.createNotificationChannel(channel)
 
@@ -192,8 +269,7 @@ class FocusAlarmReceiver : BroadcastReceiver() {
             channelName = "Powrót do pracy",
             title = "Czas wrócić do pracy",
             text = "FocusDesk rozpoczyna kolejny blok pracy",
-            notificationKey = "focusdesk_work",
-            vibrationPattern = longArrayOf(0, 800, 300, 240, 200, 240, 300, 2000)
+            notificationKey = "focusdesk_work"
         )
     }
 }
