@@ -150,13 +150,6 @@ class FocusAlarmReceiver : BroadcastReceiver() {
 
             if (!vibrator.hasVibrator()) return
 
-//        CoroutineScope(Dispatchers.IO).launch {
-//            for (i in 1..4) {
-//                val effect = VibrationEffect.createOneShot(800L, 255)
-//                vibrator.vibrate(effect)
-//                delay(400)
-//            }
-//        }
             val (timings, amplitudes) = when (pattern) {
                 VibrationPattern.SHORT ->
                     longArrayOf(220, 150, 220) to intArrayOf(220, 0, 220)

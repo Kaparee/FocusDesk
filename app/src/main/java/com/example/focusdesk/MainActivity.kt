@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.WindowInsets.Type
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -79,6 +80,9 @@ import com.example.focusdesk.ui.theme.FdColors
 import com.example.focusdesk.ui.theme.FocusDeskTheme
 import org.json.JSONArray
 import org.json.JSONObject
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 
 class MainActivity : ComponentActivity() {
     private val viewModel: FocusViewModel by viewModels()
@@ -160,6 +164,7 @@ class MainActivity : ComponentActivity() {
                 val hasNotifications = remember(tick) { hasNotificationPermission() }
                 val ignoringBattery = remember(tick) { isIgnoringBatteryOptimizations() }
                 val hasActivityRec = remember(tick) { hasActivityRecognitionPermission() }
+                var isAodDimmed by remember { mutableStateOf(false) }
 
                 val missingPermissions = remember(nfcEnabled, hasDnd, hasExactAlarms, hasNotifications) {
                     buildList {
@@ -246,7 +251,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                // Real hardware step counter during BREAK_ACTIVE
+
                 DisposableEffect(state.status, hasActivityRec) {
                     val sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
                     val stepSensor = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
@@ -278,6 +283,34 @@ class MainActivity : ComponentActivity() {
                         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     }
                     onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+                }
+
+                DisposableEffect(state.status, isAodDimmed) {
+                    val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+
+                    insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+
+                    val layoutParams = window.attributes
+
+                    if (state.status == FocusStatus.FOCUS_ACTIVE) {
+                        insetsController.hide(WindowInsetsCompat.Type.systemBars())
+                        if (isAodDimmed) {
+                            layoutParams.screenBrightness = 0.03f
+                        } else {
+                            layoutParams.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                        }
+                        window.attributes = layoutParams
+                    } else {
+                        insetsController.show(WindowInsetsCompat.Type.systemBars())
+                        layoutParams.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                        window.attributes = layoutParams
+                    }
+
+                    onDispose {
+                        insetsController.show(WindowInsetsCompat.Type.systemBars())
+                        layoutParams.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                        window.attributes = layoutParams
+                    }
                 }
 
                 LaunchedEffect(state.status) {
@@ -428,7 +461,9 @@ class MainActivity : ComponentActivity() {
                                     onConfirmManualAbort = {
                                         nfcManager.clearActiveSession()
                                         viewModel.onManualAbort()
-                                    }
+                                    },
+                                    isAodDimmed = isAodDimmed,
+                                    onAodDimmedChange = {isAodDimmed = it}
                                 )
                             }
 

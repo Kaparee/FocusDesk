@@ -224,7 +224,6 @@ fun StatystykiScreen(
             }
         }
 
-        // Daily goal card
         item {
             Surface(
                 shape = RoundedCornerShape(8.dp),
@@ -314,7 +313,6 @@ fun StatystykiScreen(
             }
         }
 
-        // Streak & Focus Rate
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -418,7 +416,6 @@ fun StatystykiScreen(
             }
         }
 
-        // Date range chips
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
@@ -498,7 +495,6 @@ fun StatystykiScreen(
             }
         }
 
-        // Interactive bar chart
         item {
             Surface(
                 shape = RoundedCornerShape(8.dp),
@@ -601,7 +597,6 @@ fun StatystykiScreen(
             }
         }
 
-        // History header
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),

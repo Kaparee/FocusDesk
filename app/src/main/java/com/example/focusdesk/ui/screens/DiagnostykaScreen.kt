@@ -124,7 +124,6 @@ fun DiagnostykaScreen(
             }
         }
 
-        // System health panel
         item {
             Surface(
                 shape = RoundedCornerShape(8.dp),
@@ -214,7 +213,6 @@ fun DiagnostykaScreen(
             }
         }
 
-        // Data & Backup section
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(

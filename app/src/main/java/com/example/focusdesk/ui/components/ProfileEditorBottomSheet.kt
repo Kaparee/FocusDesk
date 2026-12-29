@@ -155,7 +155,6 @@ fun ProfileEditorBottomSheet(
         }
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -196,7 +195,6 @@ fun ProfileEditorBottomSheet(
 
             HorizontalDivider(color = FdColors.Border, thickness = 1.dp)
 
-            // Body
             Column(
                 modifier = Modifier
                     .weight(1f, fill = false)
@@ -235,7 +233,6 @@ fun ProfileEditorBottomSheet(
                     }
                 }
 
-                // Name field
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = "Nazwa profilu",
@@ -275,7 +272,6 @@ fun ProfileEditorBottomSheet(
                     }
                 }
 
-                // Compact icon & accent color selector
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -363,7 +359,6 @@ fun ProfileEditorBottomSheet(
                     }
                 }
 
-                // Presets + sliders card
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = FdColors.Bg,
@@ -408,7 +403,6 @@ fun ProfileEditorBottomSheet(
 
                         HorizontalDivider(color = FdColors.Divider, thickness = 1.dp)
 
-                        // Work duration slider
                         Column {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -441,7 +435,6 @@ fun ProfileEditorBottomSheet(
 
                         HorizontalDivider(color = FdColors.Divider, thickness = 1.dp)
 
-                        // Break duration slider
                         Column {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -474,7 +467,6 @@ fun ProfileEditorBottomSheet(
                     }
                 }
 
-                // Blocks stepper (1–8)
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = FdColors.Bg,
@@ -541,7 +533,6 @@ fun ProfileEditorBottomSheet(
                     }
                 }
 
-                // DND segmented control
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "Tryb Nie przeszkadzać (DND)",
@@ -575,7 +566,6 @@ fun ProfileEditorBottomSheet(
                     }
                 }
 
-                // Mute media
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = FdColors.Bg,
@@ -589,7 +579,6 @@ fun ProfileEditorBottomSheet(
                     )
                 }
 
-                // Collapsible advanced settings (real Room v4 settings)
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = FdColors.Bg,
@@ -688,7 +677,6 @@ fun ProfileEditorBottomSheet(
                 }
             }
 
-            // Footer
             HorizontalDivider(color = FdColors.Border, thickness = 1.dp)
             Column(
                 modifier = Modifier

@@ -161,7 +161,6 @@ private fun WatchRootScreen(state: WatchUiState) {
         }
     }
 
-    // Trigger wrist warning vibration once when break hits <= 10 seconds
     val breakRemainingSec = if (state.status == WatchSessionStatus.BREAK_ACTIVE && state.endTimeMillis > 0L) {
         ((state.endTimeMillis - nowMillis + 999L) / 1000L).coerceAtLeast(0L)
     } else 0L
@@ -374,7 +373,6 @@ private fun FocusActiveWatchView(
     val arcColor = if (state.isEmergencyPause) WearColors.Amber else WearColors.Green
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // 260-degree open circular gauge leaving clean bottom space for the 2-tap button
         Canvas(modifier = Modifier.fillMaxSize().padding(8.dp)) {
             val stroke = 3.5.dp.toPx()
             val arcSize = Size(size.width - stroke, size.height - stroke)

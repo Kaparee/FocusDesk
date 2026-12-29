@@ -8,6 +8,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +36,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -67,21 +69,46 @@ import kotlinx.coroutines.delay
 fun FocusActiveScreen(
     state: FocusUiState,
     onToggleEmergencyPause: () -> Unit,
-    onConfirmManualAbort: () -> Unit
+    onConfirmManualAbort: () -> Unit,
+    isAodDimmed: Boolean,
+    onAodDimmedChange: (Boolean) -> Unit
 ) {
     var showAbortConfirm by remember { mutableStateOf(false) }
     var shiftX by remember { mutableIntStateOf(0) }
     var shiftY by remember { mutableIntStateOf(0) }
+    var wakeTrigger by remember { mutableIntStateOf(0) }
 
-    // OLED burn-in protection: subtle ±2dp shift every 60 seconds
+    val isPaused = state.isEmergencyPauseActive
+    val ringColor = if (isPaused) {
+        FdColors.Amber
+        } else if (isAodDimmed) {
+            FdColors.TextOledMuted
+        } else {
+            FdColors.TextPrimary
+        }
+
     LaunchedEffect(Unit) {
-        val offsets = listOf(0 to 0, 2 to 1, -2 to 1, 1 to -2, -1 to -2)
+        val offsets = listOf(0 to 0, 6 to 1, -6 to 1, 1 to -6, -1 to -6)
         var idx = 0
         while (true) {
-            delay(60_000L)
+            delay(45_000L)
             idx = (idx + 1) % offsets.size
             shiftX = offsets[idx].first
             shiftY = offsets[idx].second
+        }
+    }
+
+    LaunchedEffect(wakeTrigger, isPaused, showAbortConfirm) {
+        onAodDimmedChange(false)
+        if(!isPaused && !showAbortConfirm) {
+            delay(10_000L)
+            onAodDimmedChange(true)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            onAodDimmedChange(false)
         }
     }
 
@@ -94,8 +121,6 @@ fun FocusActiveScreen(
         label = "ringProgress"
     )
 
-    val isPaused = state.isEmergencyPauseActive
-    val ringColor = if (isPaused) FdColors.Amber else FdColors.TextPrimary
     val dndText = if (state.dndMode == DndRuleMode.PRIORITY_ONLY) {
         "DND: Tylko priorytety"
     } else {
@@ -107,48 +132,53 @@ fun FocusActiveScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(FdColors.OledBlack)
+            .clickable(interactionSource = remember{ MutableInteractionSource() }, indication = null, enabled = isAodDimmed, onClick = { wakeTrigger += 1 })
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 24.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
+            verticalArrangement = if (isAodDimmed) {
+                Arrangement.Center
+            } else {
+                Arrangement.SpaceBetween
+            }
         ) {
-            // Top subtle hardware indicator
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            if (!isAodDimmed) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(if (isPaused) FdColors.Amber else FdColors.Green)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(if (isPaused) FdColors.Amber else FdColors.Green)
+                        )
+                        Text(
+                            text = if (isPaused) {
+                                "Nagła przerwa aktywna • Licznik wstrzymany"
+                            } else {
+                                "Telefon na bazie NFC • Nie podnoś"
+                            },
+                            fontSize = 11.sp,
+                            color = FdColors.TextOledMuted
+                        )
+                    }
                     Text(
-                        text = if (isPaused) {
-                            "Nagła przerwa aktywna • Licznik wstrzymany"
-                        } else {
-                            "Telefon na bazie NFC • Nie podnoś"
-                        },
+                        text = "PIXEL SHIFT: ON • KeepScreenOn: ON",
+                        fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
-                        color = FdColors.TextOledMuted
+                        color = FdColors.TextOledMeta
                     )
                 }
-                Text(
-                    text = "PIXEL SHIFT: ON • KeepScreenOn: ON",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    color = FdColors.TextOledMeta
-                )
             }
 
-            // Centerpiece timer & progress ring
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.offset(x = shiftX.dp, y = shiftY.dp)
@@ -219,7 +249,7 @@ fun FocusActiveScreen(
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 54.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = FdColors.TextPrimary,
+                                color = ringColor,
                                 letterSpacing = (-1).sp
                             )
                             Spacer(modifier = Modifier.height(10.dp))
@@ -227,7 +257,7 @@ fun FocusActiveScreen(
                                 text = "Blok ${state.currentCycle} z ${state.maxCycles}",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = FdColors.TextOledMuted
+                                color = ringColor
                             )
                             if (state.lastPenaltySeconds > 0L) {
                                 Spacer(modifier = Modifier.height(6.dp))
@@ -243,46 +273,47 @@ fun FocusActiveScreen(
                 }
             }
 
-            // Bottom low-glare controls
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(42.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(if (isPaused) FdColors.Amber else Color(0xFF101317))
-                        .clickable(onClick = onToggleEmergencyPause),
-                    contentAlignment = Alignment.Center
+            if (!isAodDimmed) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = if (isPaused) {
-                            "Wznów sesję (odłożono na bazę NFC)"
-                        } else {
-                            "Nagła przerwa (max 3 min)"
-                        },
-                        fontSize = 12.sp,
-                        fontWeight = if (isPaused) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isPaused) FdColors.OledBlack else FdColors.TextMuted
-                    )
-                }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (isPaused) FdColors.Amber else Color(0xFF101317))
+                            .clickable(onClick = onToggleEmergencyPause),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (isPaused) {
+                                "Wznów sesję (odłożono na bazę NFC)"
+                            } else {
+                                "Nagła przerwa (max 3 min)"
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = if (isPaused) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (isPaused) FdColors.OledBlack else FdColors.TextMuted
+                        )
+                    }
 
-                OutlinedButton(
-                    onClick = { showAbortConfirm = true },
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, FdColors.Border),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                ) {
-                    Text(
-                        text = "Przerwij sesję",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = FdColors.TextOledMuted
-                    )
+                    OutlinedButton(
+                        onClick = { showAbortConfirm = true },
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, FdColors.Border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                    ) {
+                        Text(
+                            text = "Przerwij sesję",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = FdColors.TextOledMuted
+                        )
+                    }
                 }
             }
         }
@@ -386,7 +417,6 @@ fun BreakActiveScreen(
     }
     val stepsUnlocked = state.stepsCount >= stepsGoal || state.stepGateBypassed
 
-    // Two independent interactive 45s physiotherapy timers
     var activeStretchIdx by remember { mutableIntStateOf(0) }
     var stretch1Sec by remember { mutableIntStateOf(45) }
     var stretch1Running by remember { mutableStateOf(false) }
@@ -460,7 +490,6 @@ fun BreakActiveScreen(
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // 1. Header & main countdown
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -519,7 +548,6 @@ fun BreakActiveScreen(
 
             HorizontalDivider(color = FdColors.Divider, thickness = 1.dp)
 
-            // 2. Conditional inactivity alert (>60 min)
             if (state.inactivityAlertActive) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
@@ -562,7 +590,6 @@ fun BreakActiveScreen(
                 }
             }
 
-            // 3. Strażnik Ruchu (real sensor steps, no simulator button)
             val stepAccent = if (stepsUnlocked) FdColors.Green else FdColors.Amber
             Surface(
                 shape = RoundedCornerShape(8.dp),
@@ -693,7 +720,6 @@ fun BreakActiveScreen(
                 }
             }
 
-            // 4. Nawodnienie Dysków Kręgosłupa
             Surface(
                 shape = RoundedCornerShape(8.dp),
                 color = FdColors.Surface,
@@ -797,7 +823,6 @@ fun BreakActiveScreen(
                 }
             }
 
-            // 5. Mini-Fizjoterapia Biurkowa (2 independent 45s timers)
             Surface(
                 shape = RoundedCornerShape(8.dp),
                 color = FdColors.Surface,
@@ -949,7 +974,6 @@ fun BreakActiveScreen(
             }
         }
 
-        // 6. Pinned bottom return-to-work bar
         HorizontalDivider(color = FdColors.Divider, thickness = 1.dp)
         Box(
             modifier = Modifier
