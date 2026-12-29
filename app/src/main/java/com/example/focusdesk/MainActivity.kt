@@ -290,6 +290,19 @@ class MainActivity : ComponentActivity() {
                     nfcManager.setPairingMode(state.isPairingMode)
                 }
 
+                LaunchedEffect(Unit) {
+                    viewModel.wearSessionStarted.collect { sessionId ->
+                        nfcManager.setActiveSessionId(sessionId)
+                    }
+                }
+
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        viewModel.refreshWearConnection()
+                        kotlinx.coroutines.delay(3000L)
+                    }
+                }
+
                 val isIdle = state.status == FocusStatus.IDLE
 
                 Scaffold(
@@ -624,6 +637,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumeTick++
+        viewModel.refreshWearConnection()
 
         val nfcAdapter = nfcManager.nfcAdapter
         if (nfcAdapter != null && nfcAdapter.isEnabled &&

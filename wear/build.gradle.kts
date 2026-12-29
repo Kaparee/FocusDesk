@@ -6,11 +6,11 @@ plugins {
 android {
     namespace = "com.example.focusdesk.wear"
     compileSdk {
-        version = release(37)
+        version = release(37) { minorApiLevel = 1 }
     }
 
     defaultConfig {
-        applicationId = "com.example.focusdesk.wear"
+        applicationId = "com.example.focusdesk"
         minSdk = 30
         targetSdk = 37
         versionCode = 1

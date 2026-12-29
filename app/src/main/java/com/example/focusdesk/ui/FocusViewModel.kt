@@ -15,11 +15,18 @@ import com.example.focusdesk.data.model.VibrationPattern
 import com.example.focusdesk.nfc.TagProvisionResult
 import com.example.focusdesk.system.DndManager
 import com.example.focusdesk.system.FocusAlarmScheduler
+import com.example.focusdesk.wear.WearActionBus
+import com.example.focusdesk.wear.WearDataLayerManager
+import com.example.focusdesk.wear.WearProtocol
+import com.example.focusdesk.wear.WearStateSnapshot
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
@@ -37,12 +44,17 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = FocusRepository(database.tagProfileDao(), database.focusSessionDao())
     private val dndManager = DndManager(context)
     private val alarmScheduler = FocusAlarmScheduler(context)
+    private val wearManager = WearDataLayerManager(context)
 
     private var activeSessionId: Long = -1L
     private var endTimeMillis: Long = -1L
+    private var emergencyEndTimeMillis: Long = 0L
+    private var overtimeStartMillis: Long = 0L
     private var currentCycle: Int = 1
     private var activeProfile: TagProfile? = null
     private var isStartingWorkBlock: Boolean = false
+    private var lastTodayMinutes: Int = 0
+    private var lastStatusLabel: String = "Brak sesji"
 
     private var timerJob: Job? = null
     private var emergencyTimerJob: Job? = null
@@ -66,11 +78,105 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         emptyList()
     )
 
-    private val _wearConnected = MutableStateFlow(false)
-    val wearConnected: StateFlow<Boolean> = _wearConnected.asStateFlow()
+    val wearConnected: StateFlow<Boolean> = wearManager.isWatchConnected
+
+    private val _wearSessionStarted = MutableSharedFlow<Long>(extraBufferCapacity = 4)
+    val wearSessionStarted: SharedFlow<Long> = _wearSessionStarted.asSharedFlow()
 
     init {
+        wearManager.refreshConnectionStatus()
+        observeWearActions()
+        observeSessionsForWear()
         restoreActiveSessionIfNeeded()
+    }
+
+    fun refreshWearConnection() {
+        wearManager.refreshConnectionStatus()
+    }
+
+    private fun observeWearActions() {
+        viewModelScope.launch {
+            WearActionBus.actions.collect { event ->
+                when (event.path) {
+                    WearProtocol.PATH_ACTION_EMERGENCY_STOP -> {
+                        onManualAbort()
+                    }
+                    WearProtocol.PATH_ACTION_RETURN_TO_WORK -> {
+                        resumeFromBreakNow { sessionId ->
+                            _wearSessionStarted.tryEmit(sessionId)
+                        }
+                    }
+                    WearProtocol.PATH_ACTION_RETURN_HOME -> {
+                        if (_uiState.value.status == FocusStatus.ABORTED ||
+                            _uiState.value.status == FocusStatus.COMPLETED_ALL_CYCLES
+                        ) {
+                            resetToIdle()
+                        }
+                    }
+                    WearProtocol.PATH_ACTION_STEPS -> {
+                        updateStepsCount(maxOf(_uiState.value.stepsCount, event.intPayload))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun observeSessionsForWear() {
+        viewModelScope.launch {
+            repository.allSessions.collect { list ->
+                val cal = Calendar.getInstance().apply {
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
+                val todayStart = cal.timeInMillis
+                val todaySec = list
+                    .filter { it.startTimeMillis >= todayStart && it.status != SessionStatus.ACTIVE }
+                    .sumOf { it.actualDurationSeconds }
+                lastTodayMinutes = (todaySec / 60f).roundToInt()
+
+                val latestFinished = list.firstOrNull { it.status != SessionStatus.ACTIVE }
+                lastStatusLabel = when (latestFinished?.status) {
+                    SessionStatus.COMPLETED -> "Ukończona"
+                    SessionStatus.ABORTED_PHONE_LIFTED -> "Podniesiono"
+                    SessionStatus.ABORTED_MANUAL -> "Ręcznie"
+                    SessionStatus.ABORTED_EMERGENCY_TIMEOUT -> "Limit 3 min"
+                    else -> "Brak sesji"
+                }
+                syncStateToWear()
+            }
+        }
+    }
+
+    private fun syncStateToWear() {
+        val state = _uiState.value
+        wearManager.pushState(
+            WearStateSnapshot(
+                status = state.status.name,
+                profileName = state.profileName,
+                currentCycle = state.currentCycle,
+                maxCycles = state.maxCycles,
+                endTimeMillis = if (state.status == FocusStatus.FOCUS_ACTIVE || state.status == FocusStatus.BREAK_ACTIVE) {
+                    endTimeMillis
+                } else 0L,
+                totalDurationSeconds = state.totalDurationSeconds,
+                isEmergencyPause = state.isEmergencyPauseActive,
+                emergencyEndTimeMillis = if (state.isEmergencyPauseActive) emergencyEndTimeMillis else 0L,
+                pausedRemainingSeconds = if (state.isEmergencyPauseActive) {
+                    (pausedFocusRemainingMillis + 999L) / 1000L
+                } else 0L,
+                overtimeStartMillis = if (state.status == FocusStatus.WAITING_TO_RESUME) overtimeStartMillis else 0L,
+                stepsCount = state.stepsCount,
+                stepGateBypassed = state.stepGateBypassed,
+                dndActive = state.status == FocusStatus.FOCUS_ACTIVE,
+                todayMinutes = lastTodayMinutes,
+                lastStatusLabel = lastStatusLabel,
+                completedFocusMinutes = state.completedFocusMinutes,
+                vibrationMode = (activeProfile?.vibrationMode ?: VibrationMode.ALWAYS).name,
+                vibrationPattern = (activeProfile?.vibrationPattern ?: VibrationPattern.STANDARD).name
+            )
+        )
     }
 
     private fun todayKey(): String {
@@ -94,11 +200,15 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateStepsCount(steps: Int) {
         if (_uiState.value.status != FocusStatus.BREAK_ACTIVE) return
-        _uiState.value = _uiState.value.copy(stepsCount = steps.coerceAtLeast(0))
+        val safeSteps = maxOf(_uiState.value.stepsCount, steps.coerceAtLeast(0))
+        if (safeSteps == _uiState.value.stepsCount) return
+        _uiState.value = _uiState.value.copy(stepsCount = safeSteps)
+        syncStateToWear()
     }
 
     fun toggleStepGateBypass() {
         _uiState.value = _uiState.value.copy(stepGateBypassed = !_uiState.value.stepGateBypassed)
+        syncStateToWear()
     }
 
     fun onTagScanned(uid: String, onSessionCreated: (Long) -> Unit) {
@@ -215,6 +325,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             )
 
             onSessionCreated(sessionId)
+            syncStateToWear()
             startTimer()
         } finally {
             isStartingWorkBlock = false
@@ -237,16 +348,17 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         pausedFocusRemainingMillis = maxOf(1000L, endTimeMillis - System.currentTimeMillis())
         alarmScheduler.cancelSessionAlarm(activeSessionId)
 
-        val emergencyEndMillis = System.currentTimeMillis() + EMERGENCY_MAX_SECONDS * 1000L
+        emergencyEndTimeMillis = System.currentTimeMillis() + EMERGENCY_MAX_SECONDS * 1000L
         _uiState.value = _uiState.value.copy(
             isEmergencyPauseActive = true,
             emergencyRemainingSeconds = EMERGENCY_MAX_SECONDS
         )
+        syncStateToWear()
 
         emergencyTimerJob?.cancel()
         emergencyTimerJob = viewModelScope.launch {
             while (_uiState.value.isEmergencyPauseActive && _uiState.value.status == FocusStatus.FOCUS_ACTIVE) {
-                val remMillis = emergencyEndMillis - System.currentTimeMillis()
+                val remMillis = emergencyEndTimeMillis - System.currentTimeMillis()
                 val remSeconds = maxOf(0L, (remMillis + 999L) / 1000L)
                 _uiState.value = _uiState.value.copy(emergencyRemainingSeconds = remSeconds)
                 if (remMillis <= 0L) {
@@ -282,6 +394,8 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             emergencyRemainingSeconds = EMERGENCY_MAX_SECONDS,
             remainingTimeSeconds = (remainingMillis + 999L) / 1000L
         )
+        emergencyEndTimeMillis = 0L
+        syncStateToWear()
         startTimer()
     }
 
@@ -351,6 +465,9 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             lastActualSeconds = actualSeconds
         )
         activeSessionId = -1L
+        emergencyEndTimeMillis = 0L
+        overtimeStartMillis = 0L
+        syncStateToWear()
     }
 
     fun onSessionCompleted() {
@@ -391,6 +508,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                 sessionFocusRate = 100,
                 sessionFocusRateDelta = 0
             )
+            syncStateToWear()
             viewModelScope.launch {
                 if (completedSessionID > 0) {
                     repository.finishSession(completedSessionID, SessionStatus.COMPLETED)
@@ -432,6 +550,8 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             stepGateBypassed = false,
             waterCountToday = loadWaterCountToday()
         )
+        overtimeStartMillis = 0L
+        syncStateToWear()
         startBreakTimer()
     }
 
@@ -461,7 +581,9 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.value = _uiState.value.copy(remainingTimeSeconds = remainingTime)
                 if (remainingMillis <= 0L) {
                     val breakEndMillis = System.currentTimeMillis()
+                    overtimeStartMillis = breakEndMillis
                     _uiState.value = _uiState.value.copy(status = FocusStatus.WAITING_TO_RESUME)
+                    syncStateToWear()
                     while (_uiState.value.status == FocusStatus.WAITING_TO_RESUME) {
                         val overtime = if (activeProfile?.overtimePenaltyEnabled != false) {
                             (System.currentTimeMillis() - breakEndMillis) / 1000L
@@ -495,7 +617,10 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         pausedFocusRemainingMillis = 0L
         completedFocusSecondsAcc = 0L
         completedBlocksAcc = 0
+        emergencyEndTimeMillis = 0L
+        overtimeStartMillis = 0L
         _uiState.value = FocusUiState(waterCountToday = loadWaterCountToday())
+        syncStateToWear()
     }
 
     private fun restoreActiveSessionIfNeeded() {
@@ -619,6 +744,8 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             sessionFocusRate = 100,
             sessionFocusRateDelta = 0
         )
+        overtimeStartMillis = 0L
+        syncStateToWear()
         viewModelScope.launch {
             val rate = computeTodayFocusRate()
             _uiState.value = _uiState.value.copy(sessionFocusRate = rate)
